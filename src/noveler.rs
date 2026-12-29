@@ -7,6 +7,8 @@ mod uukanshu;
 
 use chromiumoxide::Page;
 use chromiumoxide::browser::{Browser, BrowserConfig};
+use chromiumoxide::cdp::browser_protocol::page::AddScriptToEvaluateOnNewDocumentParams;
+use chromiumoxide::handler::viewport::Viewport;
 use futures::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
 use std::fmt::{self, Display};
@@ -249,6 +251,11 @@ pub(crate) struct DownloadReport {
     pub(crate) failed: Vec<(String, Url)>,
 }
 
+/// 互動模式使用固定目錄，保留人工驗證後的 cf_clearance Cookie 供後續沿用
+fn interactive_profile_dir() -> PathBuf {
+    std::env::temp_dir().join("get_novel-interactive-profile")
+}
+
 /// 無頭模式每次使用獨立的 profile，多個實例 (例如平行測試) 才不會互搶
 fn headless_profile_dir() -> PathBuf {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -256,21 +263,52 @@ fn headless_profile_dir() -> PathBuf {
     std::env::temp_dir().join(format!("get_novel-headless-{}-{n}", std::process::id()))
 }
 
-/// `profile` 為 None 時開啟實體視窗，並沿用預設 profile 保留驗證 cookie
-async fn launch_browser(profile: Option<&Path>) -> Result<(Browser, Page), NovelError> {
-    let mut config_builder =
-        BrowserConfig::builder().arg("--disable-blink-features=AutomationControlled");
+/// 注入反偵測腳本，隱藏 navigator.webdriver 等 CDP 特徵，大幅提高人工點擊 Turnstile 的通過率
+async fn inject_stealth_script(page: &Page) -> Result<(), NovelError> {
+    page.execute(AddScriptToEvaluateOnNewDocumentParams {
+        source: r#"
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.chrome = { runtime: {} };
+            Object.defineProperty(navigator, 'languages', { get: () => ['zh-TW', 'zh', 'en-US', 'en'] });
+        "#
+        .to_string(),
+        world_name: None,
+        include_command_line_api: None,
+        run_immediately: None,
+    })
+    .await
+    .map_err(|e| NovelError::BrowserError(e.to_string()))?;
+    Ok(())
+}
 
-    // chromiumoxide 預設就是無頭隱形模式
-    config_builder = match profile {
-        Some(dir) => config_builder.user_data_dir(dir),
-        None => config_builder.with_head(),
+/// 啟動瀏覽器：依 `headless` 決定有頭/無頭，並掛載指定的 `profile_dir`
+async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, Page), NovelError> {
+    let (width, height) = (1280, 800);
+
+    let mut config_builder = BrowserConfig::builder()
+        .window_size(width, height)
+        .viewport(Viewport {
+            width,
+            height,
+            device_scale_factor: None,
+            emulating_mobile: false,
+            is_landscape: true,
+            has_touch: false,
+        })
+        .no_sandbox()
+        .arg("--disable-dev-shm-usage")
+        .arg("--disable-blink-features=AutomationControlled")
+        .arg("--lang=zh-TW")
+        .user_data_dir(profile_dir);
+
+    config_builder = if headless {
+        config_builder.new_headless_mode().arg("--disable-gpu")
+    } else {
+        // 互動模式保留真實 GPU 渲染指紋
+        config_builder.with_head()
     };
 
-    let config = config_builder
-        .window_size(1280, 800)
-        .build()
-        .map_err(NovelError::BrowserError)?;
+    let config = config_builder.build().map_err(NovelError::BrowserError)?;
 
     let (browser, mut handler) = Browser::launch(config)
         .await
@@ -279,21 +317,22 @@ async fn launch_browser(profile: Option<&Path>) -> Result<(Browser, Page), Novel
     // 啟動背景 Task 維持與 Chrome 的 WebSocket 連線
     tokio::spawn(async move { while handler.next().await.is_some() {} });
 
-    // 新啟動的瀏覽器有時候分頁資料庫還在加載，使用簡單的非同步重試確保百分之百拿到初始分頁
+    // 取得初始分頁並注入反偵測腳本
     for _ in 0..5 {
         if let Ok(pages) = browser.pages().await
             && let Some(page) = pages.first().cloned()
         {
+            inject_stealth_script(&page).await?;
             return Ok((browser, page));
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
-    // 如果還是撈不到預設分頁，就手動叫瀏覽器全新建立一個分頁（保底機制）
     let page = browser
         .new_page("about:blank")
         .await
         .map_err(|e| NovelError::BrowserError(e.to_string()))?;
+    inject_stealth_script(&page).await?;
     Ok((browser, page))
 }
 
@@ -341,12 +380,23 @@ async fn fetch_chapter(
     let mut title = String::new();
     let mut texts = Vec::new();
     let mut attempts = 0;
+    // 標記是否剛完成人工驗證（若為 true，直接讀取當前已跳轉的頁面內容，避免重複 goto 再次觸發驗證）
+    let mut read_current_page = false;
 
     loop {
         attempts += 1;
         pb.set_message(format!("下載中 [{order}]"));
 
-        match load_page(page, &url, options.delay_base_ms).await {
+        let html_result = if read_current_page {
+            read_current_page = false;
+            page.content()
+                .await
+                .map_err(|e| format!("讀取已驗證網頁失敗: {e}"))
+        } else {
+            load_page(page, &url, options.delay_base_ms).await
+        };
+
+        match html_result {
             Err(e) => {
                 pb.println(format!("⚠️ [{order}] {e} ({attempts}/{MAX_ATTEMPTS})"));
             }
@@ -373,11 +423,16 @@ async fn fetch_chapter(
                     pb.println(format!(
                         "⚠️ [{order}] 解析失敗: {e} ({attempts}/{MAX_ATTEMPTS})"
                     ));
-                    if options.interactive
-                        && wait_for_user_cf_verification("無法解析網頁內文", Some(pb))
-                            == UserChoice::Skip
-                    {
-                        return None;
+                    if options.interactive {
+                        match wait_for_user_cf_verification("無法解析網頁內文", Some(pb)) {
+                            UserChoice::Skip => return None,
+                            UserChoice::Retry => {
+                                // 使用者在視窗手動點擊通過後，網頁通常已自動跳轉為內文頁，下輪直接讀取
+                                read_current_page = true;
+                                attempts = 0;
+                                continue;
+                            }
+                        }
                     }
                 }
             },
@@ -397,8 +452,14 @@ pub(crate) async fn download_novel(
     options: DownloadOptions,
 ) -> Result<DownloadReport, NovelError> {
     println!("🚀 正在啟動本機 Chrome 瀏覽器...");
-    let profile = (!options.interactive).then(headless_profile_dir);
-    let (mut browser, page) = launch_browser(profile.as_deref()).await?;
+    let headless = !options.interactive;
+    let profile_dir = if headless {
+        headless_profile_dir()
+    } else {
+        interactive_profile_dir()
+    };
+
+    let (mut browser, page) = launch_browser(headless, &profile_dir).await?;
 
     println!("🌐 導航至目錄頁：{url_contents}");
     page.goto(url_contents)
@@ -424,6 +485,11 @@ pub(crate) async fn download_novel(
         if !options.interactive
             || wait_for_user_cf_verification("無法讀取小說目錄資訊", None) == UserChoice::Skip
         {
+            let _ = browser.close().await;
+            let _ = browser.wait().await;
+            if headless {
+                let _ = tokio::fs::remove_dir_all(&profile_dir).await;
+            }
             return Err(NovelError::NotFound("小說基本資訊".to_string()));
         }
     };
@@ -467,7 +533,6 @@ pub(crate) async fn download_novel(
         if let Some(chapter) =
             fetch_chapter(noveler.as_ref(), &page, &order, url.clone(), options, &pb).await
         {
-            // 丟入各平台自訂的清洗邏輯並儲存
             save_chapter(noveler.process_chapter(chapter), &dir, &pb).await?;
         } else {
             pb.println(format!("❌ [{order}] 放棄下載：{url}"));
@@ -478,8 +543,10 @@ pub(crate) async fn download_novel(
     pb.finish_with_message("章節下載結束");
     let _ = browser.close().await;
     let _ = browser.wait().await;
-    if let Some(profile) = profile {
-        let _ = tokio::fs::remove_dir_all(profile).await;
+
+    // 僅清理無頭模式的臨時目錄；互動模式保留 Profile 讓 cf_clearance Cookie 持久化
+    if headless {
+        let _ = tokio::fs::remove_dir_all(&profile_dir).await;
     }
 
     Ok(DownloadReport { dir, failed })
