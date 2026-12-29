@@ -39,6 +39,14 @@ fn restore(text: &str) -> String {
         .collect()
 }
 
+/// 分頁尾端的廣告區塊，只移除整行符合者
+fn is_ad_line(line: &str) -> bool {
+    matches!(
+        line,
+        "Ads by PubFuture" | "應廣大讀者的要求, 現推出VIP會員免廣告功能" | "點擊查看"
+    ) || line.starts_with("VIP免廣告閱讀在 ttread.net")
+}
+
 /// 取得章節檔名中的編號，例如 `8001_1_2.html` -> `["8001", "1", "2"]`
 fn page_ids(url: &Url) -> Option<Vec<&str>> {
     let file = url.path_segments()?.next_back()?;
@@ -174,7 +182,7 @@ impl Noveler for Novel543 {
         let text = text
             .split('\n')
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !is_ad_line(s))
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -308,13 +316,26 @@ mod tests {
             r#"<script>(function(){ var a = "<div>x</div><br>"; })();</script>"#,
             r#"<div><script>window.onVM5AdLiteReady = function() {};</script></div>"#,
             "溫馨提示: 建議大家登錄使用<br>",
+            "<div>Ads by PubFuture<br>應廣大讀者的要求, 現推出VIP會員免廣告功能<br>",
+            "VIP免廣告閱讀在 ttread.net (稷下書院VIP站)生效, 開通後請於該網域閱讀<br>",
+            "點擊查看</div><br>",
             r#"<style>.ad { color: #000000; }</style>"#,
         );
         let html = CHAPTER.replace("比如說賊。", &format!("{ads}比如說賊。"));
         let document = visdom::Vis::load(html).unwrap();
         let chapter = novel.process_chapter(novel.get_chapter(&document, "1").unwrap());
 
-        for junk in ["function", "VM5AdLite", "color", "溫馨提示", "x\n"] {
+        for junk in [
+            "function",
+            "VM5AdLite",
+            "color",
+            "溫馨提示",
+            "x\n",
+            "PubFuture",
+            "ttread",
+            "VIP",
+            "點擊查看",
+        ] {
             assert!(!chapter.text.contains(junk), "殘留 {junk}");
         }
         assert!(chapter.text.lines().any(|l| l == "比如說賊。"));

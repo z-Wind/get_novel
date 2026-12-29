@@ -295,7 +295,6 @@ async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, 
             is_landscape: true,
             has_touch: false,
         })
-        .no_sandbox()
         .arg("--disable-dev-shm-usage")
         .arg("--disable-blink-features=AutomationControlled")
         .arg("--lang=zh-TW")
