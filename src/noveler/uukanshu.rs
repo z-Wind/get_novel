@@ -82,7 +82,10 @@ impl Noveler for UUkanshu {
             return Err(NovelError::NotFound("Chapter Title".to_string()));
         }
 
-        let text = document.find(r"div.readcotent").text();
+        // 正文中穿插廣告用的 script (例如 loadAdv)，取文字前先移除
+        let content = document.find(r"div.readcotent").cloned();
+        content.find("script, style, ins, iframe").remove();
+        let text = content.text();
         if text.is_empty() {
             return Err(NovelError::NotFound("Chapter Text".to_string()));
         }
@@ -150,6 +153,23 @@ mod tests {
                 author: "初四兮".to_string()
             }
         );
+    }
+
+    /// 瀏覽器取得的 DOM：正文中有廣告 script
+    #[test]
+    fn test_remove_inline_script() {
+        let html = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/uukanshu/chapter_live.html"
+        ));
+        let document = visdom::Vis::load(html).unwrap();
+        let novel = UUkanshu::new("https://uukanshu.cc/book/20692/").unwrap();
+        let chapter = novel.get_chapter(&document, "1").unwrap();
+        let text = novel.process_chapter(chapter).text;
+
+        assert!(!text.contains("loadAdv"));
+        assert!(text.lines().any(|l| l.ends_with("自己重生了。")));
+        assert_eq!(text.lines().count(), 88);
     }
 
     #[test]
