@@ -532,7 +532,13 @@ pub(crate) async fn download_novel(
         if let Some(chapter) =
             fetch_chapter(noveler.as_ref(), &page, &order, url.clone(), options, &pb).await
         {
-            save_chapter(noveler.process_chapter(chapter), &dir, &pb).await?;
+            let chapter = noveler.process_chapter(chapter);
+            if chapter.text.trim().is_empty() {
+                pb.println(format!("❌ [{order}] 清洗後沒有內文：{url}"));
+                failed.push((order, url));
+            } else {
+                save_chapter(chapter, &dir, &pb).await?;
+            }
         } else {
             pb.println(format!("❌ [{order}] 放棄下載：{url}"));
             failed.push((order, url));

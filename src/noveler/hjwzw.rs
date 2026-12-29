@@ -1,11 +1,13 @@
 /// 黃金屋 <https://tw.hjwzw.com/>
 use super::{Book, Chapter, NovelError, Noveler};
+use regex::Regex;
 use std::fmt::{self, Display};
 use url::Url;
 use visdom::types::Elements;
 
 pub(crate) struct Hjwzw {
     base: Url,
+    text_link_ad: Regex,
 }
 
 impl Hjwzw {
@@ -20,7 +22,13 @@ impl Hjwzw {
         }
 
         base.set_query(None);
-        Ok(Self { base })
+        Ok(Self {
+            base,
+            // Google 廣告會把正文中的詞包成連結，只保留原詞
+            text_link_ad: Regex::new(
+                r#"(?s)<a\b[^>]*\bclass="google-anno"[^>]*>.*?<span\b[^>]*\bclass="google-anno-t"[^>]*>(.*?)</span>\s*</a>"#,
+            )?,
+        })
     }
 }
 
@@ -63,9 +71,21 @@ impl Noveler for Hjwzw {
             return Err(NovelError::NotFound("Chapter Title".to_string()));
         }
 
-        let doc = document.cloned();
-        doc.find("div#Pan_Ad1").remove();
-        let text = doc.find(r"table:nth-of-type(7) div:nth-of-type(4)").text();
+        // 廣告會插入額外的 div，不能用順序定位正文
+        let content = document
+            .cloned()
+            .find(r#"div[style*="line-height: 30px"]"#)
+            .first();
+        content
+            .find("script, style, ins, iframe, .google-auto-placed, .google-anno-skip")
+            .remove();
+        let html = self
+            .text_link_ad
+            .replace_all(&content.html(), "$1")
+            .into_owned();
+        let text = visdom::Vis::load(format!(r#"<div id="content">{html}</div>"#))?
+            .find("div#content")
+            .text();
         if text.is_empty() {
             return Err(NovelError::NotFound("Chapter Text".to_string()));
         }
@@ -105,6 +125,14 @@ mod tests {
     static CHAPTER: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/hjwzw/chapter.html"
+    ));
+    static CHAPTER_ADS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/hjwzw/chapter_ads.html"
+    ));
+    static CHAPTER_ADS2: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/hjwzw/chapter_ads2.html"
     ));
     static CHAPTER2: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -161,6 +189,53 @@ mod tests {
         let chapter = novel.process_chapter(chapter);
         assert!(chapter.text.starts_with("當期的特訓學員在經過考核"));
         assert!(chapter.text.ends_with("“你們他媽的倒是帶上我啊。”"));
+    }
+
+    fn clean_text(html: &str) -> String {
+        let document = visdom::Vis::load(html).unwrap();
+        let novel = Hjwzw::new("https://tw.hjwzw.com/Book/Chapter/48386").unwrap();
+        let chapter = novel.get_chapter(&document, "1").unwrap();
+        novel.process_chapter(chapter).text
+    }
+
+    /// 實際瀏覽器畫面：正文中插有 Google 廣告區塊與文中廣告連結
+    #[test]
+    fn test_remove_ads() {
+        for (html, first, last) in [
+            (CHAPTER_ADS, "六月的首都日漸炎熱。", ""),
+            (
+                CHAPTER_ADS2,
+                "“熱誠女警都來了嗎？好囂張啊。”",
+                "ps：，求一切~",
+            ),
+        ] {
+            let text = clean_text(html);
+            assert_eq!(text.lines().next(), Some(first));
+            assert!(text.ends_with(last));
+            for junk in [
+                "探索",
+                "尋找",
+                "挑選暢銷好書",
+                "深入瞭解",
+                "職涯",
+                "\u{a0}時間",
+            ] {
+                assert!(!text.contains(junk), "殘留 {junk}");
+            }
+        }
+        assert!(clean_text(CHAPTER_ADS).contains("指了指上面的時間："));
+    }
+
+    /// 正文前多插一個 div 時仍要抓到正文
+    #[test]
+    fn test_extra_div_before_content() {
+        let html = CHAPTER_ADS.replacen(
+            r#"<div id="AllySite""#,
+            r#"<div>廣告</div><div id="AllySite""#,
+            1,
+        );
+        assert_ne!(html, CHAPTER_ADS);
+        assert_eq!(clean_text(&html), clean_text(CHAPTER_ADS));
     }
 
     #[test]
