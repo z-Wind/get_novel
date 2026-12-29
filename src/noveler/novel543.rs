@@ -49,6 +49,7 @@ pub(crate) struct Novel543 {
     base: Url,
     line_break: Regex,
     page_suffix: Regex,
+    site_tip: Regex,
 }
 
 impl Novel543 {
@@ -67,6 +68,8 @@ impl Novel543 {
             base,
             line_break: Regex::new(r"(?i)<br\s*/?>|</p>")?,
             page_suffix: Regex::new(r"\s*\(\d+/\d+\)$")?,
+            // 網站插在內文中的公告，延續到該行結尾
+            site_tip: Regex::new(r"溫馨提示:[^\n]*")?,
         })
     }
 }
@@ -117,7 +120,9 @@ impl Noveler for Novel543 {
         let content = document
             .find(r"#chapterWarp > div.chapter-content.px-3 > div")
             .cloned();
-        content.find(".gadBlock").remove();
+        content
+            .find("script, style, ins, iframe, noscript, .gadBlock")
+            .remove();
         let html = self
             .line_break
             .replace_all(&content.html(), "\n")
@@ -164,7 +169,9 @@ impl Noveler for Novel543 {
 
     fn process_chapter(&self, chapter: Chapter) -> Chapter {
         let title = restore(&self.page_suffix.replace(&chapter.title, ""));
-        let text = restore(&chapter.text)
+        let text = restore(&chapter.text);
+        let text = self.site_tip.replace_all(&text, "");
+        let text = text
             .split('\n')
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -291,6 +298,26 @@ mod tests {
             url,
             Url::parse("https://www.novel543.com/0413188175/8001_1_2.html").unwrap()
         );
+    }
+
+    /// 線上版本的廣告腳本直接混在內文中，不在 `.gadBlock` 內
+    #[test]
+    fn test_remove_inline_ads() {
+        let novel = Novel543::new("https://www.novel543.com/0413188175/dir").unwrap();
+        let ads = concat!(
+            r#"<script>(function(){ var a = "<div>x</div><br>"; })();</script>"#,
+            r#"<div><script>window.onVM5AdLiteReady = function() {};</script></div>"#,
+            "溫馨提示: 建議大家登錄使用<br>",
+            r#"<style>.ad { color: #000000; }</style>"#,
+        );
+        let html = CHAPTER.replace("比如說賊。", &format!("{ads}比如說賊。"));
+        let document = visdom::Vis::load(html).unwrap();
+        let chapter = novel.process_chapter(novel.get_chapter(&document, "1").unwrap());
+
+        for junk in ["function", "VM5AdLite", "color", "溫馨提示", "x\n"] {
+            assert!(!chapter.text.contains(junk), "殘留 {junk}");
+        }
+        assert!(chapter.text.lines().any(|l| l == "比如說賊。"));
     }
 
     #[test]
