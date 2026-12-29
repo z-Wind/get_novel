@@ -610,7 +610,7 @@ mod tests {
         env,
         sync::atomic::{AtomicI32, Ordering as AtomicOrdering},
     };
-    use tempdir::TempDir;
+    use tempfile::TempDir;
 
     use super::*;
 
@@ -716,7 +716,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_save_chapter() {
-        let dir = TempDir::new("noveler_test_save_chapter").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_save_chapter").unwrap();
 
         let chapter = Chapter {
             order: "order".to_string(),
@@ -739,7 +739,7 @@ mod tests {
     async fn test_basic_noveler() {
         let mut server = mockito::Server::new_async().await;
         let url = server.url();
-        let dir = TempDir::new("noveler_test_basic_noveler").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_basic_noveler").unwrap();
 
         // 幫 Mock 伺服器註冊根目錄網址（/），並給予一個合法的 HTML 內文
         // 這樣 Chrome 導航進去時才不會彈出 ERR_HTTP_RESPONSE_CODE_FAILURE 錯誤
@@ -853,7 +853,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_combine_txt_keeps_dotted_name() {
-        let tmp = TempDir::new("noveler_test_combine").unwrap();
+        let tmp = TempDir::with_prefix("noveler_test_combine").unwrap();
         let dir = tmp.path().join("a_book 2.0");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("00001.txt"), "one").unwrap();
@@ -870,7 +870,7 @@ mod tests {
     async fn test_failed_chapter_is_reported() {
         let mut server = mockito::Server::new_async().await;
         let url = server.url();
-        let dir = TempDir::new("noveler_test_failed").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_failed").unwrap();
         let _mock = server
             .mock("GET", mockito::Matcher::Any)
             .with_header("content-type", "text/html; charset=utf-8")
@@ -923,7 +923,7 @@ mod tests {
     #[ignore = "Online Test sometimes with env cf_clearance for Cloudflare"]
     #[tokio::test]
     async fn test_czbooks() {
-        let dir = TempDir::new("noveler_test_czbooks").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_czbooks").unwrap();
         let url = "https://czbooks.net/n/uhemc";
         let noveler = Czbooks::new().expect("create Czbooks ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;
@@ -934,7 +934,7 @@ mod tests {
     #[ignore = "Online Test"]
     #[tokio::test]
     async fn test_hjwzw() {
-        let dir = TempDir::new("noveler_test_hjwzw").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_hjwzw").unwrap();
         let url = "https://tw.hjwzw.com/Book/Chapter/48386";
         let noveler = Hjwzw::new(url).expect("create Hjwzw ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;
@@ -945,7 +945,7 @@ mod tests {
     #[ignore = "Online Test"]
     #[tokio::test]
     async fn test_novel543() {
-        let dir = TempDir::new("noveler_test_novel543").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_novel543").unwrap();
         let url = "https://www.novel543.com/0413188175/dir";
         let noveler = Novel543::new(url).expect("create Novel543 ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;
@@ -956,7 +956,7 @@ mod tests {
     #[ignore = "Online Test"]
     #[tokio::test]
     async fn test_piaotia() {
-        let dir = TempDir::new("noveler_test_piaotia").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_piaotia").unwrap();
         let url = "https://www.piaotia.com/html/14/14881/";
         let noveler = Piaotia::new(url).expect("create Piaotia ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;
@@ -967,7 +967,7 @@ mod tests {
     #[ignore = "Online Test"]
     #[tokio::test]
     async fn test_qbtr() {
-        let dir = TempDir::new("noveler_test_qbtr").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_qbtr").unwrap();
         let url = "https://www.qbtr.cc/tongren/3655.html";
         let noveler = Qbtr::new(url).expect("create Qbtr ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;
@@ -978,7 +978,7 @@ mod tests {
     #[ignore = "Online Test"]
     #[tokio::test]
     async fn test_uukanshu() {
-        let dir = TempDir::new("noveler_test_uukanshu").unwrap();
+        let dir = TempDir::with_prefix("noveler_test_uukanshu").unwrap();
         let url = "https://uukanshu.cc/book/20692/";
         let noveler = UUkanshu::new(url).expect("create UUkanshu ok");
         let chapter_dir = download_online(Arc::new(noveler), url, dir.path()).await;

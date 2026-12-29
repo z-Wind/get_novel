@@ -389,7 +389,7 @@ mod tests {
         }
 
         let url = format!("{host}/0413188175/dir");
-        let out = tempdir::TempDir::new("novel543_download").unwrap();
+        let out = tempfile::TempDir::with_prefix("novel543_download").unwrap();
         let options = DownloadOptions {
             delay_base_ms: 0,
             limit: Some(1),
