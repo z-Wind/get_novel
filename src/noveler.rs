@@ -251,7 +251,7 @@ pub(crate) struct DownloadReport {
     pub(crate) failed: Vec<(String, Url)>,
 }
 
-/// 互動模式使用固定目錄，保留人工驗證後的 cf_clearance Cookie 供後續沿用
+/// 互動模式使用固定目錄，保留人工驗證後的 `cf_clearance` Cookie 供後續沿用
 fn interactive_profile_dir() -> PathBuf {
     std::env::temp_dir().join("get_novel-interactive-profile")
 }
@@ -266,11 +266,11 @@ fn headless_profile_dir() -> PathBuf {
 /// 注入反偵測腳本，隱藏 navigator.webdriver 等 CDP 特徵，大幅提高人工點擊 Turnstile 的通過率
 async fn inject_stealth_script(page: &Page) -> Result<(), NovelError> {
     page.execute(AddScriptToEvaluateOnNewDocumentParams {
-        source: r#"
+        source: r"
             Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
             window.chrome = { runtime: {} };
             Object.defineProperty(navigator, 'languages', { get: () => ['zh-TW', 'zh', 'en-US', 'en'] });
-        "#
+        "
         .to_string(),
         world_name: None,
         include_command_line_api: None,
