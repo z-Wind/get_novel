@@ -5,28 +5,17 @@ use std::fmt::{self, Display};
 use url::Url;
 use visdom::types::Elements;
 
-const PATTERNS: [(&str, &str); 3] = [
-    ("(?s)（快捷键 .*", ""),
-    ("(?s).*返回书页", ""),
-    ("本站网站", ""),
-];
-
 pub(crate) struct Piaotia {
     base: Url,
-    replacer: Vec<(Regex, &'static str)>,
+    line_break: Regex,
 }
 
 impl Piaotia {
     pub(crate) fn new(url: &str) -> Result<Self, NovelError> {
-        let base = Url::parse(url)?;
-        let mut replacer = Vec::with_capacity(PATTERNS.len());
-
-        for (pat, s) in PATTERNS {
-            let regex = Regex::new(pat)?;
-            replacer.push((regex, s));
-        }
-
-        Ok(Self { base, replacer })
+        Ok(Self {
+            base: Url::parse(url)?,
+            line_break: Regex::new(r"(?i)<br\s*/?>")?,
+        })
     }
 }
 
@@ -69,9 +58,19 @@ impl Noveler for Piaotia {
             return Err(NovelError::NotFound("Chapter Title".to_string()));
         }
 
-        // 飄天章節頁沒有明確的 content wrapper，直接取全頁文字再由 process_chapter 裁剪
-        let text = document.find(r"html").text();
-        if text.is_empty() {
+        // 正文是 div#content 的直接文字 (此區塊由 GetFont() 寫入)，其餘子元素是導覽列與廣告
+        let content = document.find(r"div#content").cloned();
+        content
+            .find("h1, div, table, center, ins, script, style, iframe")
+            .remove();
+        let html = self
+            .line_break
+            .replace_all(&content.html(), "\n")
+            .into_owned();
+        let text = visdom::Vis::load(format!(r#"<div id="text">{html}</div>"#))?
+            .find("div#text")
+            .text();
+        if text.trim().is_empty() {
             return Err(NovelError::NotFound("Chapter Text".to_string()));
         }
 
@@ -87,12 +86,10 @@ impl Noveler for Piaotia {
     }
 
     fn process_chapter(&self, chapter: Chapter) -> Chapter {
-        let mut text = chapter.text;
-        for (re, s) in &self.replacer {
-            text = re.replace_all(&text, *s).to_string();
-        }
-        text = text
-            .split(['\n', '\u{a0}'])
+        let text = chapter
+            .text
+            .replace("本站网站", "")
+            .split('\n')
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .collect::<Vec<&str>>()
@@ -117,6 +114,18 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/piaotia/chapter2.html"
     ));
+
+    static CHAPTER_LIVE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/piaotia/chapter_live.html"
+    ));
+
+    /// 靜態原始碼沒有 div#content，模擬瀏覽器執行 `GetFont()` 寫入的結果
+    fn run_get_font(html: &str) -> String {
+        let script = r#"<script language="javascript">GetFont();</script>"#;
+        assert!(html.contains(script));
+        html.replace(script, &format!(r#"{script}<div id="content">"#))
+    }
 
     // 專為離線測試寫的 GBK 轉 UTF-8 輔助函式
     fn decode_gbk(bytes: &[u8]) -> String {
@@ -158,7 +167,7 @@ mod tests {
     #[test]
     fn test_get_chapter_content() {
         let novel = Piaotia::new("https://www.piaotia.com/html/14/14881/").unwrap();
-        let html = decode_gbk(CHAPTER);
+        let html = run_get_font(&decode_gbk(CHAPTER));
         let document = visdom::Vis::load(html).unwrap();
         let chapter = novel.get_chapter(&document, "1").unwrap();
         assert_eq!(chapter.order, "1");
@@ -171,7 +180,7 @@ mod tests {
     #[test]
     fn test_get_chapter_content_2() {
         let novel = Piaotia::new("https://www.piaotia.com/html/15/15299/").unwrap();
-        let html = decode_gbk(CHAPTER2);
+        let html = run_get_font(&decode_gbk(CHAPTER2));
         let document = visdom::Vis::load(html).unwrap();
         let chapter = novel.get_chapter(&document, "1").unwrap();
         assert_eq!(chapter.order, "1");
@@ -179,6 +188,21 @@ mod tests {
         let chapter = novel.process_chapter(chapter);
         assert!(chapter.text.starts_with("碧蓝的天空上飘着几朵积云"));
         assert!(chapter.text.ends_with("宋游依旧坐着，看那群人走近。"));
+    }
+
+    /// 實際瀏覽器畫面：廣告區塊內含 script 與 style
+    #[test]
+    fn test_live_page_without_ads() {
+        let novel = Piaotia::new("https://www.piaotia.com/html/14/14881/").unwrap();
+        let document = visdom::Vis::load(CHAPTER_LIVE).unwrap();
+        let chapter = novel.get_chapter(&document, "1").unwrap();
+        let text = novel.process_chapter(chapter).text;
+
+        assert!(text.starts_with("六月的首都日渐炎热。\n"));
+        assert!(text.ends_with("“开个机子。”"));
+        for junk in ["function", "var ", "{", "}", "快捷键", "返回"] {
+            assert!(!text.contains(junk), "殘留 {junk}");
+        }
     }
 
     #[test]

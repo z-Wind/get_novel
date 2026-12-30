@@ -6,8 +6,16 @@ use url::Url;
 use visdom::types::Elements;
 
 const PATTERNS: [(&str, &str); 8] = [
-    (r"(?s)如果喜歡.*，請把網址發給您的朋友。.*", ""),
-    (r"(?s)如果喜欢.*，请把网址发给您的朋友。.*", ""),
+    // 「如果喜歡……」與「請把網址……」之間只允許書名號內容或不含句號、引號的短文字，
+    // 避免正文中的「如果喜歡」導致其後內容整段被刪除
+    (
+        r#"(?s)如果喜歡(?:《[^》\n]*》|[^《》。！？“”「」『』"]){0,60}，請把網址發給您的朋友。.*"#,
+        "",
+    ),
+    (
+        r#"(?s)如果喜欢(?:《[^》\n]*》|[^《》。！？“”「」『』"]){0,60}，请把网址发给您的朋友。.*"#,
+        "",
+    ),
     (
         r"[wｗ]{3}[．\.][ｕu][ｕu][ｋk][ａa][ｎn][ｓs][ｈh][ｕu][．\.][ｃc][ｏo][ｍm]",
         "",
@@ -82,7 +90,10 @@ impl Noveler for UUkanshu {
             return Err(NovelError::NotFound("Chapter Title".to_string()));
         }
 
-        let text = document.find(r"div.readcotent").text();
+        // 正文中穿插廣告用的 script (例如 loadAdv)，取文字前先移除
+        let content = document.find(r"div.readcotent").cloned();
+        content.find("script, style, ins, iframe").remove();
+        let text = content.text();
         if text.is_empty() {
             return Err(NovelError::NotFound("Chapter Text".to_string()));
         }
@@ -152,6 +163,23 @@ mod tests {
         );
     }
 
+    /// 瀏覽器取得的 DOM：正文中有廣告 script
+    #[test]
+    fn test_remove_inline_script() {
+        let html = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/uukanshu/chapter_live.html"
+        ));
+        let document = visdom::Vis::load(html).unwrap();
+        let novel = UUkanshu::new("https://uukanshu.cc/book/20692/").unwrap();
+        let chapter = novel.get_chapter(&document, "1").unwrap();
+        let text = novel.process_chapter(chapter).text;
+
+        assert!(!text.contains("loadAdv"));
+        assert!(text.lines().any(|l| l.ends_with("自己重生了。")));
+        assert_eq!(text.lines().count(), 88);
+    }
+
     #[test]
     fn test_get_chapter_urls_sorted() {
         let document = visdom::Vis::load(CONTENTS).unwrap();
@@ -185,5 +213,27 @@ mod tests {
         let document = visdom::Vis::load(CHAPTER).unwrap();
         let novel = UUkanshu::new("https://uukanshu.cc/book/20692/").unwrap();
         assert_eq!(novel.get_next_page(&document).unwrap(), None);
+    }
+
+    #[test]
+    fn test_remove_site_footer_only() {
+        let novel = UUkanshu::new("https://uukanshu.cc/book/20692/").unwrap();
+        let clean = |text: &str| {
+            let chapter = Chapter {
+                order: "1".to_string(),
+                title: "title".to_string(),
+                text: text.to_string(),
+            };
+            novel.process_chapter(chapter).text
+        };
+
+        // 正文中的「如果喜歡」要保留，只刪除結尾宣傳語
+        let body = "第一段\n「如果喜歡就拿去。」\n第三段\n如果喜歡的話\n「好」";
+        let footer = "如果喜歡《這什麼鬼！》，請把網址發給您的朋友。\n其他廣告";
+        assert_eq!(clean(&format!("{body}\n{footer}")), body);
+
+        let body = "“如果喜欢就拿去。”\n第二段";
+        let footer = "如果喜欢本书，请把网址发给您的朋友。";
+        assert_eq!(clean(&format!("{body}\n{footer}")), body);
     }
 }

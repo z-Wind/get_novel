@@ -85,14 +85,18 @@ impl Noveler for Qbtr {
     }
 
     fn process_chapter(&self, chapter: Chapter) -> Chapter {
-        let text = chapter
+        let lines: Vec<&str> = chapter
             .text
             .split('\n')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .skip(2)
-            .collect::<Vec<&str>>()
-            .join("\n");
+            .collect();
+        // 只有第一章開頭有「書名 作者：」與【内容简介】，其他章節開頭就是正文
+        let body = match lines.as_slice() {
+            [head, "【内容简介】", rest @ ..] if head.contains("作者：") => rest,
+            all => all,
+        };
+        let text = body.join("\n");
         Chapter { text, ..chapter }
     }
 }
@@ -108,6 +112,12 @@ mod tests {
     static CHAPTER: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/qbtr/chapter.html"
+    ));
+
+    /// 瀏覽器取得的 DOM，已是 UTF-8
+    static CHAPTER2: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/qbtr/chapter2.html"
     ));
 
     // 專為離線測試寫的 GBK 轉 UTF-8 輔助函式
@@ -158,6 +168,17 @@ mod tests {
         let chapter = novel.process_chapter(chapter);
         assert!(chapter.text.starts_with("始皇历1838年，天元战争结束"));
         assert!(chapter.text.ends_with("充满了幸福和快乐。"));
+    }
+
+    #[test]
+    fn test_later_chapter_keeps_first_lines() {
+        let novel = Qbtr::new("https://www.qbtr.cc/tongren/3655.html").unwrap();
+        let document = visdom::Vis::load(CHAPTER2).unwrap();
+        let chapter = novel.get_chapter(&document, "2").unwrap();
+        let text = novel.process_chapter(chapter).text;
+        assert!(text.starts_with("这这这这这到底是怎么回事啊！"));
+        assert!(text.lines().nth(1).unwrap().starts_with("秦雨觉得周身百骸"));
+        assert_eq!(text.lines().count(), 50);
     }
 
     #[test]
