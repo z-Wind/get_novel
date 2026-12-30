@@ -288,12 +288,11 @@ async fn inject_stealth_script(page: &Page) -> Result<(), NovelError> {
 async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, Page), NovelError> {
     let (width, height) = (1280, 800);
 
+    // viewport(None): 不模擬固定畫面大小 (未設定時預設為 800x600)，跟隨視窗
+    // 註: chromiumoxide 會自動為參數加上 "--"，使用 .arg() 時不要自行加上
     let mut config_builder = BrowserConfig::builder()
         .window_size(width, height)
-        .arg("--disable-dev-shm-usage")
-        .arg("--disable-blink-features=AutomationControlled")
-        .arg("--disable-infobars")
-        .arg("--lang=zh-TW")
+        .viewport(None)
         .user_data_dir(profile_dir);
 
     config_builder = if headless {
