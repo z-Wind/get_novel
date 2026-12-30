@@ -216,8 +216,11 @@ impl Noveler for Novel543 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
+
     use crate::noveler::{DownloadOptions, download_novel};
+
+    use super::*;
 
     static CONTENTS: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -395,7 +398,7 @@ mod tests {
             limit: Some(1),
             interactive: false,
         };
-        let novel = std::sync::Arc::new(Novel543::new(&url).unwrap());
+        let novel = Arc::new(Novel543::new(&url).unwrap());
         let report = download_novel(novel, &url, out.path(), options)
             .await
             .unwrap();

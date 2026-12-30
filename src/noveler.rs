@@ -8,9 +8,9 @@ mod uukanshu;
 use chromiumoxide::Page;
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::page::AddScriptToEvaluateOnNewDocumentParams;
-use chromiumoxide::handler::viewport::Viewport;
 use futures::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
+use std::collections::HashSet;
 use std::fmt::{self, Display};
 use std::fs;
 use std::io::{self, Write};
@@ -169,7 +169,7 @@ async fn remove_url_with_exist_file(
     urls: Vec<(String, Url)>,
     dir: &Path,
 ) -> Result<Vec<(String, Url)>, NovelError> {
-    let mut existing_files = std::collections::HashSet::new();
+    let mut existing_files = HashSet::new();
     let mut entries = tokio::fs::read_dir(dir).await?;
     while let Some(entry) = entries.next_entry().await? {
         if let Ok(name) = entry.file_name().into_string() {
@@ -267,9 +267,12 @@ fn headless_profile_dir() -> PathBuf {
 async fn inject_stealth_script(page: &Page) -> Result<(), NovelError> {
     page.execute(AddScriptToEvaluateOnNewDocumentParams {
         source: r"
-            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-            window.chrome = { runtime: {} };
-            Object.defineProperty(navigator, 'languages', { get: () => ['zh-TW', 'zh', 'en-US', 'en'] });
+            if (navigator.webdriver) {
+                Object.defineProperty(Navigator.prototype, 'webdriver', {
+                    get: () => undefined,
+                    configurable: true
+                });
+            }
         "
         .to_string(),
         world_name: None,
@@ -287,21 +290,14 @@ async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, 
 
     let mut config_builder = BrowserConfig::builder()
         .window_size(width, height)
-        .viewport(Viewport {
-            width,
-            height,
-            device_scale_factor: None,
-            emulating_mobile: false,
-            is_landscape: true,
-            has_touch: false,
-        })
         .arg("--disable-dev-shm-usage")
         .arg("--disable-blink-features=AutomationControlled")
+        .arg("--disable-infobars")
         .arg("--lang=zh-TW")
         .user_data_dir(profile_dir);
 
     config_builder = if headless {
-        config_builder.new_headless_mode().arg("--disable-gpu")
+        config_builder.new_headless_mode()
     } else {
         // 互動模式保留真實 GPU 渲染指紋
         config_builder.with_head()
@@ -327,6 +323,7 @@ async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, 
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 
+    // 如果還是撈不到預設分頁，就手動叫瀏覽器全新建立一個分頁（保底機制）
     let page = browser
         .new_page("about:blank")
         .await
