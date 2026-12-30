@@ -293,6 +293,10 @@ async fn launch_browser(headless: bool, profile_dir: &Path) -> Result<(Browser, 
     let mut config_builder = BrowserConfig::builder()
         .window_size(width, height)
         .viewport(None)
+        .arg("disable-dev-shm-usage")
+        .arg("disable-blink-features=AutomationControlled")
+        .arg("disable-infobars")
+        .arg("lang=zh-TW")
         .user_data_dir(profile_dir);
 
     config_builder = if headless {
