@@ -101,32 +101,32 @@ pub(crate) struct PlatformConfig {
 pub(crate) static PLATFORMS: &[PlatformConfig] = &[
     PlatformConfig {
         domain: "hjwzw.com",
-        delay_base_ms: 1000,
+        delay_base_ms: 3000,
         factory: |url| Ok(Arc::new(Hjwzw::new(url)?)),
     },
     PlatformConfig {
         domain: "piaotia.com",
-        delay_base_ms: 2000,
+        delay_base_ms: 3000,
         factory: |url| Ok(Arc::new(Piaotia::new(url)?)),
     },
     PlatformConfig {
         domain: "uukanshu.cc",
-        delay_base_ms: 2000,
+        delay_base_ms: 3000,
         factory: |url| Ok(Arc::new(UUkanshu::new(url)?)),
     },
     PlatformConfig {
         domain: "czbooks.net",
-        delay_base_ms: 2000,
+        delay_base_ms: 3000,
         factory: |_url| Ok(Arc::new(Czbooks::new()?)),
     },
     PlatformConfig {
         domain: "novel543.com",
-        delay_base_ms: 2000,
+        delay_base_ms: 3000,
         factory: |url| Ok(Arc::new(Novel543::new(url)?)),
     },
     PlatformConfig {
         domain: "qbtr.cc",
-        delay_base_ms: 1000,
+        delay_base_ms: 3000,
         factory: |url| Ok(Arc::new(Qbtr::new(url)?)),
     },
 ];
